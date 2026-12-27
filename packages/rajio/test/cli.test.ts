@@ -2,6 +2,7 @@ import { chmod, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 
 import { breadc, ErrorCode, InputError, type Breadc } from 'breadc';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -61,15 +62,16 @@ describe('cli explicit targets', () => {
   it('shows the frame directory layout and sampling examples without a target', async () => {
     const help = await runCliSideEffect(['frames', '--help']);
     expect(help.stderr).toBe('');
-    expect(help.stdout).toContain('Usage: rajio frames <target> [options]');
-    expect(help.stdout).toContain('Frame directory shape:');
-    expect(help.stdout).toMatch(/frames\/\n  frame-120000-121000\/[^\n]*\n    frame\.toml/);
-    expect(help.stdout).toContain('    frame-120400-010.png');
-    expect(help.stdout).toContain('rajio frames /path/to/session --at 120,123.45 --json');
+    const output = stripVTControlCharacters(help.stdout);
+    expect(output).toContain('Usage: rajio frames <target> [options]');
+    expect(output).toContain('Frame directory shape:');
+    expect(output).toMatch(/frames\/\n  frame-120000-121000\/[^\n]*\n    frame\.toml/);
+    expect(output).toContain('    frame-120400-010.png');
+    expect(output).toContain('rajio frames /path/to/session --at 120,123.45 --json');
     for (const option of ['--count 6', '--interval 5s', '--interval 10f']) {
-      expect(help.stdout).toContain(option);
+      expect(output).toContain(option);
     }
-    expect(help.stdout.replace(/\s+/g, ' ')).toContain('output_dir and frames (time, path)');
+    expect(output.replace(/\s+/g, ' ')).toContain('output_dir and frames (time, path)');
   });
 
   it('reports frames input failures through stderr without stdout', async () => {
