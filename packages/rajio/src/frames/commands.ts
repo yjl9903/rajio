@@ -14,30 +14,46 @@ const secondsInput = z
 export function registerFrameCommands(app: Breadc): void {
   app
     .command('frames', {
-      summary: 'Extract video frames at requested times or evenly within a range',
-      text: `Choose one mode:
+      summary: 'Extract PNG frames from a source video',
+      text: `Frames are saved under the session directory or beside the input video. Extraction runs locally and leaves the session and workflow unchanged.
 
-- Time points: --at <seconds> extracts frames at the comma-separated times.
-- Range: --start <seconds> --end <seconds> --count <number> divides the range into count equal intervals and extracts a frame at each midpoint. All three options are required.
+Use --at for specific times. For a range, specify --start and --end with either --count or --interval. Times are in seconds from the start of the video.
 
-Do not combine the two modes. Times are non-negative decimal seconds from the source media start.
+Frame directory shape:
 
-Returned times indicate the requested positions; actual frame timestamps may differ. Images are saved in frames/capture-<unique suffix>/.`,
+frames/
+  frame-120000-121000/       # range in milliseconds
+    frame.toml               # frame times and image checksums
+    frame-120000-000.png     # 120.000 s, first frame in the range
+    frame-120400-010.png     # 120.400 s, 10 frames later at 25 fps
+    frame-120800-020.png
+
+PNG names use the actual frame time in milliseconds and the frame number within the range, starting at 0. With --at, the earliest and latest times define the range. A single time uses a directory such as frame-120000/.
+
+Repeating a range on the same video reuses existing PNGs and fills in missing or damaged images. If the directory belongs to another video or range, rajio adds a numeric suffix.`,
       examples: [
         {
-          comment: 'Inspect two points in a session.',
-          command: 'rajio frames /path/to/session --at 120,123.45'
+          comment: 'Extract two frames from a session and print the result as JSON.',
+          command: 'rajio frames /path/to/session --at 120,123.45 --json'
         },
         {
-          comment: 'Take six midpoint samples from a local video range.',
+          comment: 'Take one frame from the middle of each five-second interval.',
           command: 'rajio frames /path/to/video.mp4 --start 120 --end 150 --count 6'
+        },
+        {
+          comment: 'Take a frame every five seconds, starting at 120 seconds.',
+          command: 'rajio frames /path/to/video.mp4 --start 120 --end 150 --interval 5s'
+        },
+        {
+          comment: 'Extract frames 0, 10 and 20 from a one-second range at 25 fps.',
+          command: 'rajio frames /path/to/video.mp4 --start 120 --end 121 --interval 10f'
         }
       ]
     })
-    .argument('<target>', 'Existing session directory, session.toml, or media file.')
+    .argument('<target>', 'Existing session directory, session.toml, or local video file.')
     .option(
       '--at <seconds>',
-      'Comma-separated time points; preserves order and removes duplicates. Requires 1 to 24 distinct points, each less than the known media duration.',
+      'Comma-separated times in seconds. Preserves order and removes duplicates.',
       {
         cast: z
           .string()
@@ -45,18 +61,23 @@ Returned times indicate the requested positions; actual frame timestamps may dif
           .pipe(z.array(secondsInput))
       }
     )
-    .option('--start <seconds>', 'Range start.', {
+    .option('--start <seconds>', 'Inclusive range start in source-video seconds.', {
       cast: secondsInput
     })
-    .option(
-      '--end <seconds>',
-      'Range end; greater than start and no later than known media duration.',
-      { cast: secondsInput }
-    )
-    .option('--count <number>', 'Number of midpoint samples, an integer from 1 to 24.', {
-      cast: secondsInput.pipe(z.number().int().min(1).max(24))
+    .option('--end <seconds>', 'Exclusive range end in source-video seconds.', {
+      cast: secondsInput
     })
-    .option('--json', 'Print JSON.')
+    .option('--count <n>', 'Sample the midpoint of each of n equal parts.', {
+      cast: secondsInput.pipe(z.number().int().positive())
+    })
+    .option(
+      '--interval <step>',
+      'Start at --start and step by seconds (0.5 or 0.5s) or frames (10f).'
+    )
+    .option(
+      '--json',
+      'Print output_dir and frames (time, path) as JSON. The default is a table in a terminal and CSV when piped.'
+    )
     .action(async (target, options) => {
       if (options['--'].length) throw new Error(`Unexpected argument: ${options['--'][0]}`);
       const result = await extractFrames(target, resolveFrameRequest(options));
@@ -78,7 +99,9 @@ export function formatFrameResult(
     ['TIME', 'PATH'],
     ...result.frames.map((frame) => [String(frame.time), frame.path])
   ];
-  const widths = [0, 1].map((index) => Math.max(...rows.map((row) => stringWidth(row[index]))));
+  const widths = [0, 1].map((index) =>
+    rows.reduce((max, row) => Math.max(max, stringWidth(row[index])), 0)
+  );
   const lines = rows.map((row) =>
     row.map((value, i) => value + ' '.repeat(widths[i] - stringWidth(value))).join('  ')
   );

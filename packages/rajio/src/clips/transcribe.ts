@@ -20,6 +20,7 @@ import { providerAudioStrategy, transcribeProviderInputs } from '../transcriptio
 import type { ProviderTranscriptionItem } from '../transcription/provider.js';
 import { formatBytes, formatTimeRange } from '../transcription/run.js';
 import {
+  formatMilliseconds,
   fromSessionRelative,
   pathExists,
   sha256File,
@@ -305,10 +306,6 @@ function validateClipRange(start: number, end: number): void {
   if (end <= start) {
     throw new Error('--end must be greater than --start.');
   }
-}
-
-function formatMilliseconds(value: number): string {
-  return String(Math.round(value * 1000));
 }
 
 function formatRawRange(start: number, end: number): string {

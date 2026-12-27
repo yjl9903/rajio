@@ -37,13 +37,13 @@ describe('cli explicit targets', () => {
     );
     await writeFile(
       ffmpeg,
-      '#!/usr/bin/env node\nconst fs = require("node:fs");\nif (process.argv[process.argv.indexOf("-ss") + 1] === "0") fs.writeFileSync(process.argv.at(-1), "PNG fixture");\n'
+      '#!/usr/bin/env node\nconst fs = require("node:fs");\nfs.writeFileSync(process.argv[process.argv.indexOf("-stats_enc_pre") + 1], "0 0 1/25");\n'
     );
     await chmod(ffprobe, 0o755);
     await chmod(ffmpeg, 0o755);
     process.env.FFPROBE_PATH = ffprobe;
     process.env.FFMPEG_PATH = ffmpeg;
-    await mkdir(path.join(dir, 'frames', 'capture-existing'), { recursive: true });
+    await mkdir(path.join(dir, 'frames', 'frame-0-3990'), { recursive: true });
     const result = await runCliSideEffect([
       'frames',
       path.join(dir, 'video.mp4'),
@@ -54,8 +54,22 @@ describe('cli explicit targets', () => {
     expect(result.exitCode).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('No video frame was produced at requested time 3.99 seconds');
-    expect(await readdir(path.join(dir, 'frames'))).toEqual(['capture-existing']);
+    expect(await readdir(path.join(dir, 'frames'))).toEqual(['frame-0-3990']);
     expect(await readdir(dir)).not.toContain('session.toml');
+  });
+
+  it('shows the frame directory layout and sampling examples without a target', async () => {
+    const help = await runCliSideEffect(['frames', '--help']);
+    expect(help.stderr).toBe('');
+    expect(help.stdout).toContain('Usage: rajio frames <target> [options]');
+    expect(help.stdout).toContain('Frame directory shape:');
+    expect(help.stdout).toMatch(/frames\/\n  frame-120000-121000\/[^\n]*\n    frame\.toml/);
+    expect(help.stdout).toContain('    frame-120400-010.png');
+    expect(help.stdout).toContain('rajio frames /path/to/session --at 120,123.45 --json');
+    for (const option of ['--count 6', '--interval 5s', '--interval 10f']) {
+      expect(help.stdout).toContain(option);
+    }
+    expect(help.stdout.replace(/\s+/g, ' ')).toContain('output_dir and frames (time, path)');
   });
 
   it('reports frames input failures through stderr without stdout', async () => {

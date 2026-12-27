@@ -49,6 +49,10 @@ export function fromSessionRelative(sessionDir: string, value: string): string {
   return path.isAbsolute(value) ? value : path.join(sessionDir, value);
 }
 
+export function formatMilliseconds(value: number): string {
+  return String(Math.round(value * 1000));
+}
+
 export function sanitizeFileStem(value: string): string {
   const sanitized = value
     .replace(/[\\/:*?"<>|]/g, '_')

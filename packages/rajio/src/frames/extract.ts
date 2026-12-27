@@ -1,14 +1,26 @@
 import path from 'node:path';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, rename, rm, stat } from 'node:fs/promises';
 
-import { execa } from 'execa';
+import { stringify } from 'smol-toml';
 
 import { Session } from '../session/index.js';
+import { formatMilliseconds, sha256File, writeFileAtomic } from '../utils/fs.js';
 import { readRuntimeConfig } from '../utils/env.js';
 import { mediaDurationFromMetadata, probeMediaMetadata } from '../audio/index.js';
+import {
+  type FrameIndex,
+  frameName,
+  mediaIdentity,
+  reserveStagingDir,
+  resolveFrameDir,
+  validFrame
+} from './cache.js';
+import { indexFrames, resolveSamples, extractSequence } from './sequence.js';
 
 export interface FrameRequest {
   times: number[];
+  frameStep?: number;
+  start?: number;
   end?: number;
 }
 
@@ -22,36 +34,80 @@ export function resolveFrameRequest(options: {
   start?: number;
   end?: number;
   count?: number;
+  interval?: string;
 }): FrameRequest {
-  const { at, start, end, count } = options;
+  const { at, start, end, count, interval } = options;
   if (at !== undefined) {
-    if (start !== undefined || end !== undefined || count !== undefined) {
-      throw new Error('--at cannot be combined with --start, --end, or --count.');
+    if (start !== undefined || end !== undefined || count !== undefined || interval !== undefined) {
+      throw new Error('--at cannot be combined with --start, --end, --count, or --interval.');
     }
     const times = [...new Set(at)];
-    if (times.length < 1 || times.length > 24) {
-      throw new Error('--at requires 1 to 24 distinct time points.');
+    if (!times.length) {
+      throw new Error('--at requires at least one time point.');
     }
     if (times.some((time) => !Number.isFinite(time) || time < 0)) {
       throw new Error('--at requires finite, non-negative seconds.');
     }
     return { times };
   }
-  if (start === undefined || end === undefined || count === undefined) {
-    throw new Error('Provide --at or all of --start, --end, and --count.');
+  if (count !== undefined && interval !== undefined) {
+    throw new Error('--count and --interval cannot be combined.');
+  }
+  if (start === undefined || end === undefined || (count === undefined && interval === undefined)) {
+    throw new Error(
+      'Provide --at or use --start and --end with exactly one of --count and --interval.'
+    );
   }
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
     throw new Error(
       '--start must be non-negative and --end must be finite and greater than --start.'
     );
   }
-  if (!Number.isInteger(count) || count < 1 || count > 24) {
-    throw new Error('--count must be an integer from 1 to 24.');
+  if (interval !== undefined) {
+    const step = interval.trim();
+    if (/^\d+f$/.test(step)) {
+      const frameStep = Number(step.slice(0, -1));
+      if (Number.isSafeInteger(frameStep) && frameStep > 0) {
+        return { start, end, frameStep, times: [] };
+      }
+    }
+    if (/^(?:\d+(?:\.\d*)?|\.\d+)s?$/.test(step)) {
+      const seconds = Number(step.replace(/s$/, ''));
+      if (Number.isFinite(seconds) && seconds > 0) {
+        return { start, end, times: intervalTimes(start, end, seconds) };
+      }
+    }
+    throw new Error(
+      '--interval requires positive seconds (0.5s) or a positive whole frame step (10f).'
+    );
+  }
+  if (count === undefined || !Number.isSafeInteger(count) || count < 1) {
+    throw new Error('--count must be a positive integer.');
   }
   return {
-    times: Array.from({ length: count }, (_, i) => start + ((i + 0.5) / count) * (end - start)),
+    times: Array.from({ length: count }, (_, i) => start + ((i + 0.5) * (end - start)) / count),
+    start,
     end
   };
+}
+
+// Step in decimal units so 0.1 + 0.2 has the same cache key as an explicit 0.3.
+function intervalTimes(start: number, end: number, seconds: number): number[] {
+  const parts = [start, end, seconds].map((time) =>
+    time.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 21 }).split('.')
+  );
+  const digits = Math.max(...parts.map(([, fraction]) => fraction?.length ?? 0));
+  const [first, limit, step] = parts.map(([whole, fraction = '']) =>
+    BigInt(whole + fraction.padEnd(digits, '0'))
+  );
+  const times: number[] = [];
+  for (let point = first; point < limit; point += step) {
+    const time = Number(`${point}e-${digits}`);
+    if (time >= end) break;
+    if (time === times.at(-1)) throw new Error('--interval is too small for this time range.');
+    times.push(time);
+  }
+  return times;
 }
 
 export async function extractFrames(target: string, request: FrameRequest): Promise<FrameResult> {
@@ -72,9 +128,7 @@ export async function extractFrames(target: string, request: FrameRequest): Prom
       'frames accepts an existing session directory, session.toml, or local video file.'
     );
   }
-  if (!(await stat(mediaPath)).isFile()) {
-    throw new Error(`Media must be a local file: ${mediaPath}`);
-  }
+  const source = await mediaIdentity(mediaPath);
 
   const runtime = await readRuntimeConfig({ cwd: process.cwd(), sessionDir: root });
   let metadata: unknown;
@@ -106,63 +160,74 @@ export async function extractFrames(target: string, request: FrameRequest): Prom
   }
 
   const framesDir = path.join(root, 'frames');
-  await mkdir(framesDir, { recursive: true });
-  const outputDir = await mkdtemp(path.join(framesDir, 'capture-'));
-  const frames: FrameResult['frames'] = [];
+  const start = request.start ?? request.times.reduce((a, b) => Math.min(a, b));
+  const end = request.end ?? request.times.reduce((a, b) => Math.max(a, b));
+  const base =
+    start === end
+      ? `frame-${formatMilliseconds(start)}`
+      : `frame-${formatMilliseconds(start)}-${formatMilliseconds(end)}`;
+  const staging = await reserveStagingDir(framesDir, base);
+  let failure: unknown;
   try {
-    for (const [index, time] of request.times.entries()) {
-      const outputPath = path.join(outputDir, `frame-${String(index + 1).padStart(3, '0')}.png`);
-      try {
-        await execa(runtime.ffmpegBin, [
-          '-nostdin',
-          '-hide_banner',
-          '-loglevel',
-          'error',
-          '-ss',
-          time.toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 21 }),
-          '-i',
-          mediaPath,
-          '-map',
-          '0:V:0',
-          '-vf',
-          "scale=w='max(1,round(iw*sar))':h=ih,setsar=1",
-          '-frames:v',
-          '1',
-          '-fps_mode',
-          'passthrough',
-          '-update',
-          '1',
-          outputPath
-        ]);
-      } catch (error) {
-        throw new Error(
-          `Could not extract video frame at requested time ${time} seconds: ${errorMessage(error)}`
-        );
-      }
-      const output = await stat(outputPath).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return undefined;
-        throw new Error(
-          `Could not verify video frame at requested time ${time} seconds: ${errorMessage(error)}`
-        );
-      });
-      if (!output?.isFile() || output.size === 0) {
-        throw new Error(
-          `No video frame was produced at requested time ${time} seconds: ${mediaPath}`
-        );
-      }
-      frames.push({ time, path: outputPath });
+    const { dir, frameIndex: existing } = await resolveFrameDir(
+      framesDir,
+      base,
+      source,
+      start,
+      end
+    );
+    const frameIndex: FrameIndex = existing ?? {
+      source,
+      start,
+      end,
+      frames: {},
+      ...(await indexFrames(runtime.ffmpegBin, mediaPath, staging, start, end, duration))
+    };
+    const samples = resolveSamples(frameIndex, request);
+    const frames = samples.map(({ time, index }) => ({
+      time,
+      path: path.join(dir, frameName(frameIndex, index))
+    }));
+    const missing: number[] = [];
+    for (const index of new Set(samples.map((sample) => sample.index))) {
+      const hash = frameIndex.frames[index];
+      if (!hash || !(await validFrame(path.join(dir, frameName(frameIndex, index)), hash)))
+        missing.push(index);
     }
+
+    if (missing.length) {
+      missing.sort((a, b) => a - b);
+      await extractSequence(runtime.ffmpegBin, mediaPath, frameIndex, staging, missing);
+      for (const index of missing) {
+        frameIndex.frames[index] = await sha256File(
+          path.join(staging, frameName(frameIndex, index))
+        );
+      }
+    }
+    if (source !== (await mediaIdentity(mediaPath))) {
+      throw new Error(`Media changed during extraction: ${mediaPath}`);
+    }
+    if (missing.length) {
+      await writeFileAtomic(path.join(staging, 'frame.toml'), stringify(frameIndex));
+      if (!existing) await mkdir(dir);
+      for (const name of [...missing.map((index) => frameName(frameIndex, index)), 'frame.toml']) {
+        await rename(path.join(staging, name), path.join(dir, name));
+      }
+    }
+    return { output_dir: dir, frames };
   } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
     try {
-      await rm(outputDir, { recursive: true, force: true });
+      await rm(staging, { recursive: true, force: true });
     } catch (cleanupError) {
+      const original = failure ? `${errorMessage(failure)}\n` : '';
       throw new Error(
-        `${errorMessage(error)}\nCould not remove batch directory ${outputDir}: ${errorMessage(cleanupError)}`
+        `${original}Could not remove staging directory ${staging}: ${errorMessage(cleanupError)}`
       );
     }
-    throw error;
   }
-  return { output_dir: outputDir, frames };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
