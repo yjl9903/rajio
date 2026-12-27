@@ -274,8 +274,8 @@ importers:
         specifier: 3.0.2
         version: 3.0.2
       openai:
-        specifier: 7.74.0
-        version: 7.74.0(undici@8.14.1)(ws@8.22.0)(zod@4.6.7)
+        specifier: 7.82.1
+        version: 7.82.1(undici@8.14.1)(ws@8.22.0)(zod@4.6.7)
       smol-toml:
         specifier: 1.9.1
         version: 1.9.1
@@ -2879,8 +2879,8 @@ packages:
   oniguruma-to-es@4.3.6:
     resolution: {integrity: sha512-csuQ9x3Yr0cEIs/Zgx/OEt9iBw9vqIunAPQkx19R/fiMq2oGVTgcMqO/V3Ybqefr1TBvosI6jU539ksaBULJyA==}
 
-  openai@7.74.0:
-    resolution: {integrity: sha512-oXCaHYpjeG8YjWS6IwO885iX3895x+b7Dfbo2McTyuhMVjPJVvhy8ptjk3jlVYjRE8Pw6Z19UoDhtLfimzrQww==}
+  openai@7.82.1:
+    resolution: {integrity: sha512-wp8iUrN4FgrT591fiB1LRBJ8DA30R3cO2CfCpBoARePYtbtVz4u3jTTqY7q5FRdC2w/ZK8fpRPDBn2ZhjfOEtA==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
@@ -6207,7 +6207,7 @@ snapshots:
       regex: 6.1.0
       regex-recursion: 6.0.2
 
-  openai@7.74.0(undici@8.14.1)(ws@8.22.0)(zod@4.6.7):
+  openai@7.82.1(undici@8.14.1)(ws@8.22.0)(zod@4.6.7):
     optionalDependencies:
       undici: 8.14.1
       ws: 8.22.0
