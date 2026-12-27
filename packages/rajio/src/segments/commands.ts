@@ -2,8 +2,14 @@ import { z } from 'zod';
 import { readFile } from 'node:fs/promises';
 import { TextDecoder } from 'node:util';
 
-import type { breadc } from 'breadc';
-import { numberInput, countInput, manualStageInput, issueLevelInput } from '../utils/cast.js';
+import { argument, option, type Breadc } from 'breadc';
+import {
+  numberInput,
+  countInput,
+  manualStageInput,
+  issueLevelInput,
+  requireOption
+} from '../utils/cast.js';
 
 import type { ManualStageName, Segment } from '../types.js';
 import type { CheckIssue, CheckLanguageFilter, CheckRange, CheckScope } from '../session/check.js';
@@ -38,7 +44,23 @@ import {
   type SegmentOutputIssue
 } from './output.js';
 
-type RajioApp = ReturnType<typeof breadc>;
+const sessionTarget = argument(
+  '<target>',
+  'Existing session directory, session.toml, description markdown file, or media file.'
+);
+
+const segmentId = argument('<id>', 'Nonempty, trimmed segment id without commas.');
+const editStageOption = option(
+  '--stage <stage>',
+  'transcript edits transcript/work/segments.toml; translation edits translation/work/segments.toml. If omitted, use the current manual stage; error outside transcript_work or translation_work.',
+  { cast: manualStageInput }
+);
+
+const segmentsJsonOption = option(
+  '--json',
+  'Print { "segments": [...] } with id, start, end, speaker, ja, and zh. Without --json: human-readable output on TTY, CSV otherwise.'
+);
+
 const segmentIssuesHelp = SEGMENT_ISSUE_FILTERS.join(',');
 const idsInput = z
   .string()
@@ -63,12 +85,11 @@ const issuesInput = z
   );
 const disallowedPatchControlCharacter = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/u;
 
-export function registerSegmentCommands(app: RajioApp): void {
+export function registerSegmentCommands(app: Breadc): void {
   app
     .command('segments list', {
       summary: `List editable segments for the current manual stage`,
-      details:
-        'Choose one filter: --id, --start/--end, or --issues. Pagination may be used alone or with --issues.',
+      text: 'Choose one filter: --id, --start/--end, or --issues. Pagination may be used alone or with --issues.',
       examples: [
         {
           comment: 'List transcript work segments as JSON.',
@@ -90,10 +111,7 @@ export function registerSegmentCommands(app: RajioApp): void {
         }
       ]
     })
-    .argument(
-      '<target>',
-      'Existing session directory, session.toml, description markdown file, or media file.'
-    )
+    .argument(sessionTarget)
     .option(
       '--stage <stage>',
       'transcript reads transcript/work/segments.toml; translation reads translation/work/segments.toml. If omitted, use the current manual stage; error outside transcript_work or translation_work.',
@@ -149,7 +167,7 @@ export function registerSegmentCommands(app: RajioApp): void {
     )
     .action(async (target, options) => {
       rejectPassthroughArguments(options);
-      const output = prepareSegmentOutput({ json: Boolean(options.json) });
+      const output = prepareSegmentOutput({ json: options.json });
       const context = await loadSegmentEditContext({
         sessionTarget: target,
         stage: options.stage
@@ -177,7 +195,7 @@ export function registerSegmentCommands(app: RajioApp): void {
   app
     .command('segments apply', {
       summary: `Apply ordered TOML patch operations`,
-      details: `Normal apply writes the patched segments, then runs patch-scoped check feedback. Blocking check issues are reported in the check output but do not change the apply command exit code. Normal apply does not roll back already-written changes.
+      text: `Normal apply writes the patched segments, then runs patch-scoped check feedback. Blocking check issues are reported in the check output but do not change the apply command exit code. Normal apply does not roll back already-written changes.
 
 Allowed skip_checks.code values are:
 
@@ -294,18 +312,9 @@ segment_id = "14"
         }
       ]
     })
-    .argument(
-      '<target>',
-      'Existing session directory, session.toml, description markdown file, or media file.'
-    )
+    .argument(sessionTarget)
     .argument('[file]', 'TOML patch file; omit only when supplying stdin in the same command.')
-    .option(
-      '--stage <stage>',
-      'transcript edits transcript/work/segments.toml; translation edits translation/work/segments.toml. If omitted, use the current manual stage; error outside transcript_work or translation_work.',
-      {
-        cast: manualStageInput
-      }
-    )
+    .option(editStageOption)
     .option(
       '--dry-run',
       'Simulate applying the patch without writing segments.toml. Default output prints an operation summary and a check summary; --verbose previews segment rows instead. With --json, summaries are always included.'
@@ -320,7 +329,7 @@ segment_id = "14"
     )
     .action(async (target, file, options) => {
       rejectApplyPatchAsTarget(target, file);
-      const output = prepareSegmentOutput({ json: Boolean(options.json) });
+      const output = prepareSegmentOutput({ json: options.json });
       const context = await loadSegmentEditContext({
         sessionTarget: target,
         stage: options.stage
@@ -356,7 +365,7 @@ segment_id = "14"
       if (options.json) {
         printApplyJson({
           output,
-          dryRun: Boolean(options.dryRun),
+          dryRun: options.dryRun,
           stats,
           range,
           scope,
@@ -375,7 +384,7 @@ segment_id = "14"
           })}\n`
         );
       } else {
-        output.writer.write(`${formatApplySummary(stats, Boolean(options.dryRun))}\n`);
+        output.writer.write(`${formatApplySummary(stats, options.dryRun)}\n`);
         printCheckIssues(issues, {
           verbose: false,
           logger: outputLogger(output.writer) as never,
@@ -392,8 +401,7 @@ segment_id = "14"
   app
     .command('segments edit', {
       summary: `Edit fields on one segment`,
-      details:
-        'At least one editable field or --clear-skip-checks is required. Ordinary edits preserve existing skip_checks.',
+      text: 'At least one editable field or --clear-skip-checks is required. Ordinary edits preserve existing skip_checks.',
       examples: [
         {
           comment: 'Correct Japanese text, speaker, and timing on one segment.',
@@ -411,18 +419,9 @@ segment_id = "14"
         }
       ]
     })
-    .argument(
-      '<target>',
-      'Existing session directory, session.toml, description markdown file, or media file.'
-    )
-    .argument('<id>', 'Nonempty, trimmed segment id without commas.')
-    .option(
-      '--stage <stage>',
-      'transcript edits transcript/work/segments.toml; translation edits translation/work/segments.toml. If omitted, use the current manual stage; error outside transcript_work or translation_work.',
-      {
-        cast: manualStageInput
-      }
-    )
+    .argument(sessionTarget)
+    .argument(segmentId)
+    .option(editStageOption)
     .option('--start <seconds>', 'segment start time in seconds', { cast: numberInput })
     .option('--end <seconds>', 'segment end time in seconds', { cast: numberInput })
     .option('--speaker <speaker>', 'segment speaker')
@@ -430,12 +429,9 @@ segment_id = "14"
     .option('--zh <text>', 'Chinese subtitle text')
     .option('--clear-skip-checks', 'Remove stale skip_checks annotations from this segment.')
     .option('--dry-run', 'Preview the edited segment without writing segments.toml.')
-    .option(
-      '--json',
-      'Print { "segments": [...] } with id, start, end, speaker, ja, and zh. Without --json: human-readable output on TTY, CSV otherwise.'
-    )
+    .option(segmentsJsonOption)
     .action(async (target, id, options) => {
-      const output = prepareSegmentOutput({ json: Boolean(options.json) });
+      const output = prepareSegmentOutput({ json: options.json });
       const context = await loadSegmentEditContext({
         sessionTarget: target,
         stage: options.stage
@@ -446,17 +442,16 @@ segment_id = "14"
         speaker: options.speaker,
         ja: options.ja,
         zh: options.zh,
-        clearSkipChecks: Boolean(options.clearSkipChecks)
+        clearSkipChecks: options.clearSkipChecks
       });
-      await persistUnlessDryRun(context, Boolean(options.dryRun));
+      await persistUnlessDryRun(context, options.dryRun);
       printSegments([segment], output, { totalDuration: getTotalDuration(context.file.segments) });
     });
 
   app
     .command('segments insert', {
       summary: `Insert one segment by timeline position`,
-      details:
-        'The new segment is placed before the first existing segment with a later start time, or appended at the end. Inserts are rejected when they duplicate an id, have invalid time or empty required text, or overlap an immediate neighbor.',
+      text: 'The new segment is placed before the first existing segment with a later start time, or appended at the end. Inserts are rejected when they duplicate an id, have invalid time or empty required text, or overlap an immediate neighbor.',
       examples: [
         {
           comment: 'Insert a Japanese segment by timeline position.',
@@ -471,52 +466,39 @@ segment_id = "14"
         }
       ]
     })
-    .argument(
-      '<target>',
-      'Existing session directory, session.toml, description markdown file, or media file.'
-    )
-    .argument('<id>', 'Nonempty, trimmed segment id without commas.')
-    .option(
-      '--stage <stage>',
-      'transcript edits transcript/work/segments.toml; translation edits translation/work/segments.toml. If omitted, use the current manual stage; error outside transcript_work or translation_work.',
-      {
-        cast: manualStageInput
-      }
-    )
+    .argument(sessionTarget)
+    .argument(segmentId)
+    .option(editStageOption)
     .option('--start <seconds>', 'Required segment start time in seconds.', { cast: numberInput })
     .option('--end <seconds>', 'Required segment end time in seconds.', { cast: numberInput })
     .option('--speaker <speaker>', 'Required segment speaker.')
     .option('--ja <text>', 'Required Japanese subtitle text.')
     .option('--zh <text>', 'Chinese subtitle text; required for translation work.')
     .option('--dry-run', 'Preview the inserted segment without writing segments.toml.')
-    .option(
-      '--json',
-      'Print { "segments": [...] } with id, start, end, speaker, ja, and zh. Without --json: human-readable output on TTY, CSV otherwise.'
-    )
+    .option(segmentsJsonOption)
     .action(async (target, id, options) => {
-      const output = prepareSegmentOutput({ json: Boolean(options.json) });
+      const output = prepareSegmentOutput({ json: options.json });
       const context = await loadSegmentEditContext({
         sessionTarget: target,
         stage: options.stage
       });
       const segment = insertSegment(context.file, {
         id,
-        start: requireNumberOption(options.start, '--start'),
-        end: requireNumberOption(options.end, '--end'),
+        start: requireOption(options.start, '--start'),
+        end: requireOption(options.end, '--end'),
         speaker: requireOption(options.speaker, '--speaker'),
         ja: requireOption(options.ja, '--ja'),
         zh: options.zh,
         requireZh: context.stage === 'translation_work'
       });
-      await persistUnlessDryRun(context, Boolean(options.dryRun));
+      await persistUnlessDryRun(context, options.dryRun);
       printSegments([segment], output, { totalDuration: getTotalDuration(context.file.segments) });
     });
 
   app
     .command('segments split', {
       summary: `Split one segment into two adjacent segments`,
-      details:
-        'Both generated segments must remain at least 0.5 seconds long. New segments do not inherit skip_checks; use segments apply to add reviewed exceptions or split into more than two segments.',
+      text: 'Both generated segments must remain at least 0.5 seconds long. New segments do not inherit skip_checks; use segments apply to add reviewed exceptions or split into more than two segments.',
       examples: [
         {
           comment: 'Split a segment at the gap midpoint with separate text and speakers.',
@@ -527,18 +509,9 @@ segment_id = "14"
         }
       ]
     })
-    .argument(
-      '<target>',
-      'Existing session directory, session.toml, description markdown file, or media file.'
-    )
-    .argument('<id>', 'Nonempty, trimmed segment id without commas.')
-    .option(
-      '--stage <stage>',
-      'transcript edits transcript/work/segments.toml; translation edits translation/work/segments.toml. If omitted, use the current manual stage; error outside transcript_work or translation_work.',
-      {
-        cast: manualStageInput
-      }
-    )
+    .argument(sessionTarget)
+    .argument(segmentId)
+    .option(editStageOption)
     .option(
       '--at <seconds>',
       'Required midpoint of the inserted gap. First segment ends at at - gap / 2; second starts at at + gap / 2.',
@@ -566,18 +539,15 @@ segment_id = "14"
     .option('--zh1 <text>', 'First Chinese subtitle text; required when the source has zh.')
     .option('--zh2 <text>', 'Second Chinese subtitle text; required when the source has zh.')
     .option('--dry-run', 'Preview the split segments without writing segments.toml.')
-    .option(
-      '--json',
-      'Print { "segments": [...] } with id, start, end, speaker, ja, and zh. Without --json: human-readable output on TTY, CSV otherwise.'
-    )
+    .option(segmentsJsonOption)
     .action(async (target, id, options) => {
-      const output = prepareSegmentOutput({ json: Boolean(options.json) });
+      const output = prepareSegmentOutput({ json: options.json });
       const context = await loadSegmentEditContext({
         sessionTarget: target,
         stage: options.stage
       });
       const segments = splitSegment(context.file, id, {
-        at: requireNumberOption(options.at, '--at'),
+        at: requireOption(options.at, '--at'),
         id1: requireOption(options.id1, '--id1'),
         id2: requireOption(options.id2, '--id2'),
         ja1: requireOption(options.ja1, '--ja1'),
@@ -588,15 +558,14 @@ segment_id = "14"
         zh2: options.zh2,
         gap: options.gap
       });
-      await persistUnlessDryRun(context, Boolean(options.dryRun));
+      await persistUnlessDryRun(context, options.dryRun);
       printSegments(segments, output, { totalDuration: getTotalDuration(context.file.segments) });
     });
 
   app
     .command('segments merge', {
       summary: `Merge two adjacent segments`,
-      details:
-        'The two source ids must be adjacent in file order. The merged segment does not inherit skip_checks; use segments apply to add reviewed exceptions or merge more than two segments.',
+      text: 'The two source ids must be adjacent in file order. The merged segment does not inherit skip_checks; use segments apply to add reviewed exceptions or merge more than two segments.',
       examples: [
         {
           comment: 'Merge two adjacent segments with reviewed text and a combined speaker.',
@@ -605,19 +574,10 @@ segment_id = "14"
         }
       ]
     })
-    .argument(
-      '<target>',
-      'Existing session directory, session.toml, description markdown file, or media file.'
-    )
+    .argument(sessionTarget)
     .argument('<id1>', 'Nonempty, trimmed segment id without commas.')
     .argument('<id2>', 'Nonempty, trimmed segment id without commas.')
-    .option(
-      '--stage <stage>',
-      'transcript edits transcript/work/segments.toml; translation edits translation/work/segments.toml. If omitted, use the current manual stage; error outside transcript_work or translation_work.',
-      {
-        cast: manualStageInput
-      }
-    )
+    .option(editStageOption)
     .option(
       '--id <id>',
       'Required merged segment id. Must not conflict with another id except the two sources.'
@@ -629,12 +589,9 @@ segment_id = "14"
     )
     .option('--zh <text>', 'Merged Chinese subtitle text; required if either source has zh.')
     .option('--dry-run', 'Preview the merged segment without writing segments.toml.')
-    .option(
-      '--json',
-      'Print { "segments": [...] } with id, start, end, speaker, ja, and zh. Without --json: human-readable output on TTY, CSV otherwise.'
-    )
+    .option(segmentsJsonOption)
     .action(async (target, id1, id2, options) => {
-      const output = prepareSegmentOutput({ json: Boolean(options.json) });
+      const output = prepareSegmentOutput({ json: options.json });
       const context = await loadSegmentEditContext({
         sessionTarget: target,
         stage: options.stage
@@ -645,15 +602,14 @@ segment_id = "14"
         speaker: options.speaker,
         zh: options.zh
       });
-      await persistUnlessDryRun(context, Boolean(options.dryRun));
+      await persistUnlessDryRun(context, options.dryRun);
       printSegments([segment], output, { totalDuration: getTotalDuration(context.file.segments) });
     });
 
   app
     .command('segments delete', {
       summary: `Delete one segment`,
-      details:
-        'Prints the removed row. Use this only for semantically empty filler or unwanted subtitle units, not for uncertain ASR text that should be corrected or merged.',
+      text: 'Prints the removed row. Use this only for semantically empty filler or unwanted subtitle units, not for uncertain ASR text that should be corrected or merged.',
       examples: [
         {
           comment: 'Remove a semantically empty or unwanted subtitle unit.',
@@ -661,32 +617,20 @@ segment_id = "14"
         }
       ]
     })
-    .argument(
-      '<target>',
-      'Existing session directory, session.toml, description markdown file, or media file.'
-    )
-    .argument('<id>', 'Nonempty, trimmed segment id without commas.')
-    .option(
-      '--stage <stage>',
-      'transcript edits transcript/work/segments.toml; translation edits translation/work/segments.toml. If omitted, use the current manual stage; error outside transcript_work or translation_work.',
-      {
-        cast: manualStageInput
-      }
-    )
+    .argument(sessionTarget)
+    .argument(segmentId)
+    .option(editStageOption)
     .option('--dry-run', 'Preview the deleted segment without writing segments.toml.')
-    .option(
-      '--json',
-      'Print { "segments": [...] } with id, start, end, speaker, ja, and zh. Without --json: human-readable output on TTY, CSV otherwise.'
-    )
+    .option(segmentsJsonOption)
     .action(async (target, id, options) => {
-      const output = prepareSegmentOutput({ json: Boolean(options.json) });
+      const output = prepareSegmentOutput({ json: options.json });
       const context = await loadSegmentEditContext({
         sessionTarget: target,
         stage: options.stage
       });
       const segment = deleteSegment(context.file, id);
       const totalDuration = getTotalDuration([...context.file.segments, segment]);
-      await persistUnlessDryRun(context, Boolean(options.dryRun));
+      await persistUnlessDryRun(context, options.dryRun);
       printSegments([segment], output, { totalDuration });
     });
 }
@@ -966,20 +910,6 @@ function getSegmentStats(allSegments: Segment[], listedSegments: Segment[]) {
     translated,
     untranslated: allSegments.length - translated
   };
-}
-
-function requireOption(value: string | undefined, name: string): string {
-  if (value === undefined) {
-    throw new Error(`${name} is required.`);
-  }
-  return value;
-}
-
-function requireNumberOption(value: number | undefined, name: string): number {
-  if (value === undefined) {
-    throw new Error(`${name} is required.`);
-  }
-  return value;
 }
 
 function rejectPassthroughArguments(options: { '--'?: string[] }): void {

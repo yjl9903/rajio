@@ -3,11 +3,13 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { breadc, ErrorCode, InputError } from 'breadc';
+import { breadc, ErrorCode, InputError, type Breadc } from 'breadc';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { rajioVersion } from '../src/package.js';
 import { Session } from '../src/session/index.js';
 import { registerClipCommands } from '../src/clips/commands.js';
+import { parseSegmentPatch } from '../src/segments/apply.js';
 import { registerSegmentCommands } from '../src/segments/commands.js';
 import { writeSegmentsFile } from '../src/segments/index.js';
 import { logger } from '../src/utils/logger.js';
@@ -112,11 +114,49 @@ describe('cli explicit targets', () => {
     ).rejects.toThrow('Unexpected argument: extra');
   });
 
+  it('writes root help and version directly to stdout', async () => {
+    const help = await runCliSideEffect(['--help']);
+    expect(help.stderr).toBe('');
+    expect(help.stdout.replace(/\s+/g, ' ')).toContain(
+      'For agent workflow and review instructions'
+    );
+    expect(help.stdout).toContain('--chunk-target <seconds>');
+    const version = await runCliSideEffect(['--version']);
+    expect(version.stdout).toBe(`rajio/${rajioVersion}\n`);
+    expect(version.stderr).toBe('');
+  });
+
+  it('uses the terminal width for piped help and keeps patch examples intact', async () => {
+    const stdoutColumns = process.stdout.columns;
+    const stderrColumns = process.stderr.columns;
+    try {
+      process.stdout.columns = 0;
+      process.stderr.columns = 44;
+      const narrow = await runCliSideEffect(['segments', 'apply', '--help']);
+      process.stdout.columns = 120;
+      const wide = await runCliSideEffect(['segments', 'apply', '--help']);
+
+      const sentence =
+        'Normal apply writes the patched segments, then runs patch-scoped check feedback.';
+      expect(wide.stdout).toContain(sentence);
+      expect(narrow.stdout).not.toContain(sentence);
+      expect(narrow.stdout.replace(/\s+/g, ' ')).toContain(sentence);
+      expect(narrow.stderr).toBe('');
+      expect(narrow.stdout).toContain(
+        'rajio segments apply /path/to/session patch.toml --stage translation --dry-run'
+      );
+      const patch = narrow.stdout.match(/```toml\n([\s\S]+?)\n  ```/)?.[1];
+      expect(parseSegmentPatch(patch ?? '').operations).toHaveLength(6);
+    } finally {
+      process.stdout.columns = stdoutColumns;
+      process.stderr.columns = stderrColumns;
+    }
+  });
+
   it('keeps parser diagnostics with help but skips business casts', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    expect(
-      (await runCliSideEffect(['check', '--start', 'invalid', '--help'])).exitCode
-    ).toBeUndefined();
+    const help = await runCliSideEffect(['check', '--start', 'invalid', '--help']);
+    expect(help.exitCode).toBeUndefined();
+    expect(help.stdout).toContain('Issue Codes:');
     const result = await runCliSideEffect(['check', '--start', '--help']);
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain('Missing required option value');
@@ -1084,7 +1124,7 @@ describe('cli explicit targets', () => {
   });
 });
 
-function createCommandApp(): ReturnType<typeof breadc> {
+function createCommandApp(): Breadc {
   const app = breadc('rajio-test');
   registerSegmentCommands(app);
   registerClipCommands(app);

@@ -1,4 +1,4 @@
-import type { breadc } from 'breadc';
+import type { Breadc } from 'breadc';
 import stringWidth from 'fast-string-width';
 import { z } from 'zod';
 
@@ -11,11 +11,11 @@ const secondsInput = z
   .regex(/^(?:\d+(?:\.\d*)?|\.\d+)$/)
   .pipe(numberInput);
 
-export function registerFrameCommands(app: ReturnType<typeof breadc>): void {
+export function registerFrameCommands(app: Breadc): void {
   app
     .command('frames', {
       summary: 'Extract video frames at requested times or evenly within a range',
-      details: `Choose one mode:
+      text: `Choose one mode:
 
 - Time points: --at <seconds> extracts frames at the comma-separated times.
 - Range: --start <seconds> --end <seconds> --count <number> divides the range into count equal intervals and extracts a frame at each midpoint. All three options are required.

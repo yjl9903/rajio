@@ -295,3 +295,20 @@ Validation: existing root/parent/leaf help test, package typecheck, build, Prett
 and git diff checks passed. Packed and extracted the npm archive, then ran its CLI
 from an unrelated working directory: the displayed absolute skill path exists and
 its content matches the source skill.
+
+## Breadc beta.23 follow-up
+
+Upgrade from beta.21 to `1.0.0-beta.23`. The application description now uses
+`{ text, examples }` and command descriptions use `{ summary, text, examples }`.
+Breadc writes help and version output directly to stdout, so console logging can
+be initialized at startup without changing fenced TOML or shell examples.
+
+Read the display width when Breadc renders help. Prefer stdout, then stderr,
+then a terminal attached to stdin. This keeps terminal wrapping when piping
+help to a pager. With no terminal, use the exported `COLUMNS` value if valid
+and let Breadc fall back to 80 columns otherwise. Keep example commands literal.
+
+Keep argument and option declarations in their command modules. Reuse identical
+declarations within a module with Breadc's `argument()` and `option()`. Keep
+shared input validation in `utils/cast.ts`. No session format, command syntax,
+or workflow changes.

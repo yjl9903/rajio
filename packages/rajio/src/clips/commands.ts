@@ -1,7 +1,7 @@
 import path from 'node:path';
 
-import type { breadc } from 'breadc';
-import { numberInput } from '../utils/cast.js';
+import { argument, type Breadc } from 'breadc';
+import { numberInput, requireOption } from '../utils/cast.js';
 
 import { readRuntimeConfig } from '../utils/env.js';
 import { fromSessionRelative, pathExists } from '../utils/fs.js';
@@ -14,13 +14,16 @@ import { listClips, readClipFile } from './list.js';
 import { prepareClipOutput, printClipList } from './output.js';
 import { transcribeClip } from './transcribe.js';
 
-type RajioApp = ReturnType<typeof breadc>;
+const sessionTarget = argument(
+  '<target>',
+  'Existing session directory, session.toml, description markdown file, or media file.'
+);
 
-export function registerClipCommands(app: RajioApp): void {
+export function registerClipCommands(app: Breadc): void {
   app
     .command('clips transcribe', {
       summary: `Transcribe a source media time range as a review clip`,
-      details: `Clips are sidecar retranscription artifacts for difficult source-video ranges. They do not modify workflow stage state, transcript/raw/segments.toml, or transcript/work/segments.toml.
+      text: `Clips are sidecar retranscription artifacts for difficult source-video ranges. They do not modify workflow stage state, transcript/raw/segments.toml, or transcript/work/segments.toml.
 
 Audio is uploaded to the configured ASR provider. Transcript times are absolute source-video times. Matching checkpoints are reused; failed or missing checkpoints are retried. Clip failures do not block the main workflow.
 
@@ -45,10 +48,7 @@ If the same start/end range already has a clip directory, the command resumes th
         }
       ]
     })
-    .argument(
-      '<target>',
-      'Existing session directory, session.toml, description markdown file, or media file.'
-    )
+    .argument(sessionTarget)
     .option(
       '--start <seconds>',
       'Required clip start in source-video seconds. Range is [start, end).',
@@ -61,16 +61,12 @@ If the same start/end range already has a clip directory, the command resumes th
     .option(
       '--chunk-target <seconds>',
       'Target local audio chunk length. Default 600; minimum 60. Target plus boundary search must be at most 1350 seconds.',
-      {
-        cast: numberInput
-      }
+      { cast: numberInput }
     )
     .option(
       '--chunk-boundary-search <seconds>',
       'Seconds around the target cut point to search for silence. Default 90; range 0..300.',
-      {
-        cast: numberInput
-      }
+      { cast: numberInput }
     )
     .option('--chunk-silence-noise <db>', 'ffmpeg silencedetect noise threshold. Default -35.', {
       cast: numberInput
@@ -78,9 +74,7 @@ If the same start/end range already has a clip directory, the command resumes th
     .option(
       '--chunk-silence-duration <seconds>',
       'ffmpeg silencedetect minimum silence duration. Default 0.4; must be non-negative.',
-      {
-        cast: numberInput
-      }
+      { cast: numberInput }
     )
     .option(
       '--transcription-provider <provider>',
@@ -115,8 +109,8 @@ If the same start/end range already has a clip directory, the command resumes th
             segmenter: options.transcriptionSegmenter
           }
         }),
-        start: requireNumberOption(options.start, '--start'),
-        end: requireNumberOption(options.end, '--end'),
+        start: requireOption(options.start, '--start'),
+        end: requireOption(options.end, '--end'),
         label: options.label,
         chunking
       });
@@ -125,7 +119,7 @@ If the same start/end range already has a clip directory, the command resumes th
   app
     .command('clips list', {
       summary: `List review clips`,
-      details: `Status values:
+      text: `Status values:
 
 - done: clip transcript is available.
 - failed: transcription has checkpoint errors.
@@ -138,16 +132,13 @@ If the same start/end range already has a clip directory, the command resumes th
         }
       ]
     })
-    .argument(
-      '<target>',
-      'Existing session directory, session.toml, description markdown file, or media file.'
-    )
+    .argument(sessionTarget)
     .option(
       '--json',
       'Print { "clips": [...] } with id, label, start, end, duration, status and segments. Without --json: human-readable output on TTY, CSV otherwise.'
     )
     .action(async (target, options) => {
-      const output = prepareClipOutput({ json: Boolean(options.json) });
+      const output = prepareClipOutput({ json: options.json });
       const session = await Session.load(target);
       printClipList(await listClips(session), output);
     });
@@ -155,7 +146,7 @@ If the same start/end range already has a clip directory, the command resumes th
   app
     .command('clips show', {
       summary: `Print clip transcript segments`,
-      details: "Prints only that clip's segments.toml rows; it does not print clip.toml metadata.",
+      text: "Prints only that clip's segments.toml rows; it does not print clip.toml metadata.",
       examples: [
         {
           comment: 'Read one clip transcript for comparison with the main work file.',
@@ -163,17 +154,14 @@ If the same start/end range already has a clip directory, the command resumes th
         }
       ]
     })
-    .argument(
-      '<target>',
-      'Existing session directory, session.toml, description markdown file, or media file.'
-    )
+    .argument(sessionTarget)
     .argument('<id>', 'Review clip id from clips list.')
     .option(
       '--json',
       'Print { "segments": [...] } with id, start, end, speaker, ja, and zh. Without --json: human-readable output on TTY, CSV otherwise.'
     )
     .action(async (target, id, options) => {
-      const output = prepareSegmentOutput({ json: Boolean(options.json) });
+      const output = prepareSegmentOutput({ json: options.json });
       const session = await Session.load(target);
       const clipPath = session.artifact('clips', id, 'clip.toml');
       if (!(await pathExists(clipPath))) {
@@ -189,11 +177,4 @@ If the same start/end range already has a clip directory, the command resumes th
         totalDuration: Math.max(0, ...segments.segments.map((segment) => segment.end))
       });
     });
-}
-
-function requireNumberOption(value: number | undefined, name: string): number {
-  if (value === undefined) {
-    throw new Error(`${name} is required.`);
-  }
-  return value;
 }

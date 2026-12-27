@@ -1,6 +1,7 @@
 import path from 'node:path';
+import { isatty, WriteStream } from 'node:tty';
 
-import { breadc } from 'breadc';
+import { argument, breadc } from 'breadc';
 import { z } from 'zod';
 import { numberInput, issueLevelInput } from './utils/cast.js';
 
@@ -26,11 +27,24 @@ import { runRajio } from './workflow/index.js';
 import { resolveAudioChunkOptions } from './audio/index.js';
 
 installBrokenPipeHandler();
+wrapConsoleLogger();
 
 const app = breadc('rajio', {
   version: rajioVersion,
+  output: {
+    get columns() {
+      const columns = process.stdout.columns || process.stderr.columns;
+      if (columns) return columns;
+      // A pipeline can leave only stdin attached to the terminal. ReadStream has no columns.
+      if (isatty(0)) return new WriteStream(0).columns;
+      return Number(process.env.COLUMNS);
+    },
+    write(text) {
+      process.stdout.write(text);
+    }
+  },
   description: {
-    description: `${rajioDescription}\n\nRun or resume a rajio subtitle session.
+    text: `${rajioDescription}\n\nRun or resume a rajio subtitle session.
 
 For agent workflow and review instructions, read the bundled skill:
 ${path.join(bundledSkillDir, 'SKILL.md')}
@@ -58,11 +72,6 @@ When runtime configuration is needed, rajio loads .env from the command cwd, the
       }
     ]
   }
-});
-
-app.use(async (_context, next) => {
-  wrapConsoleLogger();
-  return next();
 });
 
 app
@@ -103,16 +112,12 @@ If media changed, reset audio first.`,
   .option(
     '--chunk-target <seconds>',
     'Target local audio chunk length. Default 600; minimum 60. Target plus boundary search must be at most 1350 seconds.',
-    {
-      cast: numberInput
-    }
+    { cast: numberInput }
   )
   .option(
     '--chunk-boundary-search <seconds>',
     'Seconds around the target cut point to search for silence. Default 90; range 0..300.',
-    {
-      cast: numberInput
-    }
+    { cast: numberInput }
   )
   .option('--chunk-silence-noise <db>', 'ffmpeg silencedetect noise threshold. Default -35.', {
     cast: numberInput
@@ -120,9 +125,7 @@ If media changed, reset audio first.`,
   .option(
     '--chunk-silence-duration <seconds>',
     'ffmpeg silencedetect minimum silence duration. Default 0.4; must be non-negative.',
-    {
-      cast: numberInput
-    }
+    { cast: numberInput }
   )
   .option(
     '--transcription-provider <provider>',
@@ -164,10 +167,15 @@ registerSegmentCommands(app);
 registerClipCommands(app);
 registerFrameCommands(app);
 
+const sessionTarget = argument(
+  '<target>',
+  'Existing session directory, session.toml, description markdown file, or media file.'
+);
+
 app
   .command('check', {
     summary: `Validate session.toml and segments.toml files`,
-    details: `rajio check validates session.toml and segments.toml files under transcript/ and translation/, then displays global fatal issues plus subtitle QA for the target stage/language.
+    text: `rajio check validates session.toml and segments.toml files under transcript/ and translation/, then displays global fatal issues plus subtitle QA for the target stage/language.
 
 Output:
 
@@ -214,10 +222,7 @@ Exit behavior:
       }
     ]
   })
-  .argument(
-    '<target>',
-    'Existing session directory, session.toml, description markdown file, or media file.'
-  )
+  .argument(sessionTarget)
   .option(
     '--verbose',
     'Print every issue. With --json, each issue contains file, optional stage, level, optional code, message, optional segmentId and segment context: timing, adjacent ids, text lengths and preview.'
@@ -284,8 +289,8 @@ Exit behavior:
     const issues = filterCheckIssues(result.issues, filterOptions);
     const countIssues = filterCheckIssues(result.issues, { ...filterOptions, level: 'warning' });
     printCheckIssues(issues, {
-      verbose: Boolean(options.verbose),
-      json: Boolean(options.json),
+      verbose: options.verbose,
+      json: options.json,
       sessionDir: session.dir,
       scope,
       range,
@@ -320,7 +325,7 @@ function resolveCheckRange(
 app
   .command('doctor', {
     summary: `Check environment, provider, ffmpeg, and Node.js`,
-    details: `rajio doctor <target> loads the target session config and checks the selected transcription provider:
+    text: `rajio doctor <target> loads the target session config and checks the selected transcription provider:
 
 - ElevenLabs transcription requires ELEVENLABS_API_KEY. The check intentionally sends an invalid request to test connectivity with the key.
 - OpenAI-compatible transcription requires OPENAI_API_KEY and checks the configured OpenAI-compatible API.
@@ -336,10 +341,7 @@ OPENAI_BASE_URL optionally overrides the OpenAI-compatible API base URL. FFMPEG_
       }
     ]
   })
-  .argument(
-    '<target>',
-    'Existing session directory, session.toml, description markdown file, or media file.'
-  )
+  .argument(sessionTarget)
   .action(async (target) => {
     const session = await Session.load(target);
     const result = await runDoctor(session);
@@ -354,7 +356,7 @@ OPENAI_BASE_URL optionally overrides the OpenAI-compatible API base URL. FFMPEG_
 app
   .command('clean', {
     summary: `Clean generated session artifacts`,
-    details: `rajio clean removes these generated session artifacts:
+    text: `rajio clean removes these generated session artifacts:
 
 - session.toml
 - audio/
@@ -370,10 +372,7 @@ It does not remove description.md, source media files, or clips/.`,
       }
     ]
   })
-  .argument(
-    '<target>',
-    'Existing session directory, session.toml, description markdown file, or media file.'
-  )
+  .argument(sessionTarget)
   .action(async (target) => {
     const session = await Session.load(target);
     const removed = await session.clean();
