@@ -20,7 +20,7 @@
     "bumpp": "latest",
     "prettier": "^3.9.10",
     "tsdown": "^0.23.13",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "turbo": "^2.11.9",
     "typescript": "^6.0.3",
     "vite": "^8.3.4",
