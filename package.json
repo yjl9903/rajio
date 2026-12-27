@@ -16,7 +16,7 @@
     "preversion": "turbo run test:ci"
   },
   "devDependencies": {
-    "@types/node": "^25.9.9",
+    "@types/node": "^25.9.13",
     "bumpp": "latest",
     "prettier": "^3.9.10",
     "tsdown": "^0.23.13",
