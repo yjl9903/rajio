@@ -16,13 +16,13 @@
     "fumadocs-core": "16.16.2",
     "fumadocs-mdx": "15.4.6",
     "fumadocs-ui": "16.16.2",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "tslib": "2.8.1"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "2.2.3",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "cf": "1.4.0"
   }
