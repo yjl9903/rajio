@@ -1,8 +1,12 @@
+import path from 'node:path';
+
+import { bundledSkillDir } from '../package.js';
 import { readRuntimeConfig } from '../utils/env.js';
 import { Session } from '../session/index.js';
 import { taggedLogger } from '../utils/logger.js';
 import type {
   CliOptions,
+  CurrentStageName,
   ManualStageName,
   RuntimeConfig,
   StageName,
@@ -69,6 +73,7 @@ export async function runRajio(
   }
 
   await continueAfterAction(session, runtime, options, deps);
+  logWorkflowDocs(session.currentStage);
 }
 
 async function continueAfterAction(
@@ -199,9 +204,31 @@ function logWorkflowStop(session: Session, logger: ExportOutputLogger): void {
   logger.info(`next step: ${nextStepMessage(session)}.`);
 }
 
+function logWorkflowDocs(stage: CurrentStageName): void {
+  const logger = taggedLogger('workflow');
+  const dir = path.join(bundledSkillDir, 'workflow');
+  if (stage === 'done') {
+    logger.info(`refinement guide: ${path.join(dir, '04-refine.md')}`);
+    logger.info(`final verification guide: ${path.join(dir, '05-verify.md')}`);
+    return;
+  }
+
+  const guides = {
+    audio: '01-transcribe.md',
+    transcript_raw: '01-transcribe.md',
+    transcript_work: '02-proofread.md',
+    translation_work: '03-translate.md',
+    export: '03-translate.md'
+  };
+  logger.info(`workflow guide: ${path.join(dir, guides[stage])}`);
+}
+
 function nextStepMessage(session: Session): string {
   const target = formatCommandTarget(session.dir);
   if (isManualStage(session.currentStage)) {
+    if (session.stage(session.currentStage).status === 'pending') {
+      return `run rajio ${target} to initialize ${manualSegmentsPath(session.currentStage)}`;
+    }
     return `edit ${manualSegmentsPath(session.currentStage)}, then run rajio ${target} --commit`;
   }
   return `run rajio ${target} --continue=step`;

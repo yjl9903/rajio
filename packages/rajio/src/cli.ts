@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 
 import { breadc } from 'breadc';
 import { z } from 'zod';
@@ -7,7 +7,7 @@ import { numberInput, issueLevelInput } from './utils/cast.js';
 import { registerClipCommands } from './clips/commands.js';
 import { registerFrameCommands } from './frames/commands.js';
 import { printDoctorChecks, runDoctor } from './doctor.js';
-import { rajioDescription, rajioVersion } from './package.js';
+import { bundledSkillDir, rajioDescription, rajioVersion } from './package.js';
 import { registerSegmentCommands } from './segments/commands.js';
 import {
   checkRajio,
@@ -33,7 +33,7 @@ const app = breadc('rajio', {
     description: `${rajioDescription}\n\nRun or resume a rajio subtitle session.
 
 For agent workflow and review instructions, read the bundled skill:
-${fileURLToPath(new URL('../skills/rajio/SKILL.md', import.meta.url))}
+${path.join(bundledSkillDir, 'SKILL.md')}
 
 For new sessions, description markdown can set a transcription mapping (provider, model, segmenter) in YAML frontmatter. CLI values override frontmatter; fields absent from both use provider defaults. When switching provider, also specify a matching model. See rajio doctor --help for credentials and tool configuration.
 

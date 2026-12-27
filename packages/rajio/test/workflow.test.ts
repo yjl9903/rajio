@@ -24,6 +24,7 @@ import {
 
 const QA_EXCEPTION_JA = `${'あ'.repeat(29)}！！！`;
 const QA_EXCEPTION_ZH = `${'你'.repeat(25)}！！！`;
+const workflowDir = path.resolve(import.meta.dirname, '../skills/rajio/workflow');
 
 function qaExceptionTranscript() {
   return {
@@ -848,6 +849,8 @@ describe('session workflow', () => {
     const output = capture.output();
     expect(output).toContain('commit scope: transcript_work ja QA.');
     expect(output).toContain('ja_line_soft_limit');
+    expect(output).toContain(`workflow guide: ${path.join(workflowDir, '03-translate.md')}`);
+    expect(output).not.toContain('02-proofread.md');
   });
 
   it('rejects translation commit when Chinese QA has hard errors', async () => {
@@ -876,6 +879,7 @@ describe('session workflow', () => {
     const output = capture.output();
     expect(output).toContain('commit scope: translation_work zh QA.');
     expect(output).toContain('zh_line_hard_limit');
+    expect(output).not.toContain(workflowDir);
 
     const reloaded = await Session.loadOrCreate(dir);
     expect(reloaded.stage('translation_work').status).toBe('waiting');
@@ -1361,6 +1365,7 @@ describe('session workflow', () => {
     const output = capture.output();
     expect(output).toContain('current stage: transcript_raw.');
     expect(output).toContain(`next step: run rajio '${dir}' --continue=step.`);
+    expect(output).toContain(`workflow guide: ${path.join(workflowDir, '01-transcribe.md')}`);
   });
 
   it('shell-quotes the next command target', async () => {
@@ -1380,6 +1385,33 @@ describe('session workflow', () => {
     expect(capture.output()).toContain(
       `next step: run rajio '${dir.replaceAll("'", "'\\''")}' --continue=step.`
     );
+  });
+
+  it('guides step mode through initialization before asking for manual edits', async () => {
+    const dir = await preparedSession('transcript_raw', {
+      transcript_raw: { status: 'done', segments: 'transcript/raw/segments.toml' }
+    });
+    const capture = captureConsoleOutput();
+    try {
+      await runRajio(await Session.loadOrCreate(dir), { ...baseOptions, continue: 'step' });
+      const pending = capture.output();
+      expect(pending).toContain('current stage: transcript_work.');
+      expect(pending).toContain(
+        `next step: run rajio '${dir}' to initialize transcript/work/segments.toml.`
+      );
+      expect(pending).not.toContain('--commit');
+      expect(pending).toContain('02-proofread.md');
+
+      const session = await Session.loadOrCreate(dir);
+      expect(session.stage('transcript_work').status).toBe('pending');
+      await runRajio(session, baseOptions);
+      expect(session.stage('transcript_work').status).toBe('waiting');
+      expect(capture.output().slice(pending.length)).toContain(
+        `next step: edit transcript/work/segments.toml, then run rajio '${dir}' --commit.`
+      );
+    } finally {
+      capture.restore();
+    }
   });
 
   it('prints the current manual stage and next action when stopping for manual work', async () => {
@@ -1404,6 +1436,8 @@ describe('session workflow', () => {
     expect(output).toContain(
       `next step: edit transcript/work/segments.toml, then run rajio '${dir}' --commit.`
     );
+    expect(output).toContain(`workflow guide: ${path.join(workflowDir, '02-proofread.md')}`);
+    expect(output).not.toContain('01-transcribe.md');
   });
 
   it('logs export output paths from completed session state', async () => {
@@ -1439,12 +1473,14 @@ describe('session workflow', () => {
     ]);
   });
 
-  it('prints session complete when export finishes', async () => {
+  it.each(['export', 'done'] as const)('shows post-export guides from %s', async (stage) => {
     const dir = await preparedCompleteSession();
     const session = await Session.loadOrCreate(dir);
-    session.currentStage = 'export';
-    session.state.stages.export = { status: 'pending' };
-    await session.save();
+    if (stage === 'export') {
+      session.currentStage = stage;
+      session.state.stages.export = { status: 'pending' };
+      await session.save();
+    }
     const capture = captureConsoleOutput();
     try {
       await runRajio(session, baseOptions);
@@ -1454,7 +1490,11 @@ describe('session workflow', () => {
 
     const output = capture.output();
     expect(output).toContain('export outputs:');
-    expect(output).toContain('session complete.');
+    expect(output).toContain(
+      stage === 'export' ? 'session complete.' : 'session is already complete.'
+    );
+    expect(output).toContain(`refinement guide: ${path.join(workflowDir, '04-refine.md')}`);
+    expect(output).toContain(`final verification guide: ${path.join(workflowDir, '05-verify.md')}`);
   });
 
   it('rejects terminal done workflow state when export is incomplete', async () => {

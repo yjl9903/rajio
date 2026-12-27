@@ -62,8 +62,16 @@ Options:
 - `--reset <stage>`: regenerate from a stage. Valid stages are `audio`,
   `transcript_raw`, `transcript_work`, `translation_work`, and `export`.
 
-When workflow execution stops before completion, the CLI prints the current stage and the next
-command or manual edit action. Completed export prints `session complete.` instead of a next step.
+When workflow execution stops before completion, the CLI prints the current stage, the next
+command or manual edit action, and the absolute path to the bundled workflow guide for that
+stage. Automatic transcription uses `01-transcribe.md`, Japanese review uses `02-proofread.md`,
+and translation and draft export use `03-translate.md`. Only the final stop prints guidance.
+If step mode reaches a pending manual stage, the next command is `rajio <target>` to
+initialize the work file. Edit and commit instructions follow once the file is ready.
+
+Completed export prints `session complete.`. Both a fresh export and a resumed `done` session
+list `04-refine.md` and then `05-verify.md` because the session tracks export completion
+without tracking manual refinement or verification. Failed commands omit these hints.
 
 `rajio check` defaults to concise human output and summarizes repeated issues by file, severity,
 and code. Human and JSON output include the active check scope so agents do not mistake the default

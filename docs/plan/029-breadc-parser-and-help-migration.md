@@ -130,7 +130,7 @@ environment files.
 | Check levels, scope/language defaults, JSON shape, issue codes                            | `check` details/examples                    | Keep editorial interpretation, exceptions, and required review gates                          |
 | Doctor checks and clean artifact behavior                                                 | `doctor` and `clean` details                | Keep version comparison and failure-handling policy                                           |
 | Provider configuration and artifacts                                                      | Relevant root/doctor/clip help descriptions | Remove duplicate configuration reference after coverage is complete                           |
-| Privacy authorization, read-only raw artifacts, sub-agent contracts, language quality     | No migration required                       | Retain in SKILL/SUB_AGENTS and subtitle guidelines                                            |
+| Privacy authorization, read-only raw artifacts, sub-agent contracts, language quality     | No migration required                       | Retain in SKILL/workflow/reference and subtitle guidelines                                    |
 
 Use declaration-adjacent metadata in `cli.ts`, `segments/commands.ts`, and
 `clips/commands.ts`. Keep all help prose inline; the user explicitly requested no new help module.
@@ -150,7 +150,7 @@ needed; preserve leaf command spellings and registration behavior.
 Replace SKILL's command-reference section with availability and help discovery:
 `rajio --help`, `rajio segments --help`, and relevant leaf `--help` calls before use.
 Keep task-specific workflow examples where they express agent decisions. Update all
-`CLI.md` links in `SKILL.md` and `SUB_AGENTS.md`, including links inside worker prompt
+`CLI.md` links in `SKILL.md`, `workflow/`, and `reference/`, including links inside worker prompt
 templates. Once all command/configuration reference content is covered by help, remove
 `skills/rajio/CLI.md` and redundant `references/configuration.md`; retain any agent-only
 policy in the skill. Do not leave a second hand-maintained command reference behind.
